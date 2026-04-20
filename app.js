@@ -32,6 +32,12 @@ app.use('/api/admin/products', require('./src/routes/adminProductRoutes'));
 app.use('/api/admin/orders', require('./src/routes/adminOrderRoutes'));
 app.use('/api/products', require('./src/routes/productRoutes'));
 app.use('/api/cart', require('./src/routes/cartRoutes'));
+// ECPay ReturnURL 接收點（本地無法使用；綠界呼叫時回傳 1|OK 避免持續重試）
+app.post('/api/orders/ecpay/notify', (req, res) => {
+  res.set('Content-Type', 'text/plain');
+  res.send('1|OK');
+});
+
 app.use('/api/orders', require('./src/routes/orderRoutes'));
 
 // Page Routes

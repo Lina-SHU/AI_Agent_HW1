@@ -2,6 +2,7 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const db = require('../database');
 const authMiddleware = require('../middleware/authMiddleware');
+const { buildAioParams, queryTradeInfo, toMerchantTradeNo } = require('../utils/ecpay');
 
 const router = express.Router();
 
@@ -413,6 +414,108 @@ router.patch('/:id/pay', (req, res) => {
     error: null,
     message: action === 'success' ? '付款成功' : '付款失敗'
   });
+});
+
+/**
+ * @openapi
+ * /api/orders/{id}/ecpay:
+ *   post:
+ *     summary: 建立綠界 AIO 付款參數
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: 成功，回傳 actionUrl 與表單參數（含 CheckMacValue）
+ *       400:
+ *         description: 訂單狀態不是 pending
+ *       404:
+ *         description: 訂單不存在
+ */
+router.post('/:id/ecpay', async (req, res) => {
+  const order = db.prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user.userId);
+
+  if (!order) {
+    return res.status(404).json({ data: null, error: 'NOT_FOUND', message: '訂單不存在' });
+  }
+  if (order.status !== 'pending') {
+    return res.status(400).json({ data: null, error: 'INVALID_STATUS', message: '訂單狀態不是 pending，無法付款' });
+  }
+
+  const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id);
+
+  try {
+    const { actionUrl, params } = buildAioParams({
+      orderId: order.id,
+      totalAmount: order.total_amount,
+      items,
+    });
+    res.json({ data: { actionUrl, params }, error: null, message: '成功' });
+  } catch (err) {
+    res.status(500).json({ data: null, error: 'ECPAY_ERROR', message: err.message });
+  }
+});
+
+/**
+ * @openapi
+ * /api/orders/{id}/ecpay/verify:
+ *   post:
+ *     summary: 主動查詢綠界付款結果（QueryTradeInfo）
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: 查詢成功，訂單狀態已更新（若付款成功則改為 paid）
+ *       404:
+ *         description: 訂單不存在
+ *       502:
+ *         description: 綠界 API 查詢失敗
+ */
+router.post('/:id/ecpay/verify', async (req, res) => {
+  const order = db.prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user.userId);
+
+  if (!order) {
+    return res.status(404).json({ data: null, error: 'NOT_FOUND', message: '訂單不存在' });
+  }
+
+  if (order.status !== 'pending') {
+    const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id);
+    return res.json({ data: { ...order, items }, error: null, message: '訂單已處理' });
+  }
+
+  try {
+    const { paid } = await queryTradeInfo(toMerchantTradeNo(order.id));
+
+    if (paid) {
+      db.prepare('UPDATE orders SET status = ? WHERE id = ?').run('paid', order.id);
+    }
+
+    const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id);
+    const items   = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id);
+
+    res.json({
+      data: { ...updated, items },
+      error: null,
+      message: paid ? '付款成功' : '付款尚未完成或已取消',
+    });
+  } catch (err) {
+    res.status(502).json({ data: null, error: 'ECPAY_QUERY_FAILED', message: err.message });
+  }
 });
 
 module.exports = router;
