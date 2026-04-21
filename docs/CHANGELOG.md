@@ -4,6 +4,19 @@
 
 ---
 
+## [1.1.0] — 2026-04-20
+
+### 新增
+
+**綠界金流（ECPay AIO）**
+- `POST /api/orders/:id/ecpay`：產生簽名後的 AIO 付款表單參數（含 CheckMacValue），前端可直接 POST 至綠界
+- `POST /api/orders/:id/ecpay/verify`：主動呼叫綠界 QueryTradeInfo 查詢付款結果，付款成功自動將訂單改為 `paid`
+- `POST /api/orders/ecpay/notify`：綠界 ReturnURL 接收端點，本地固定回傳 `1|OK`
+- `src/utils/ecpay.js`：CheckMacValue 計算、AIO 參數組裝、QueryTradeInfo 查詢共用工具
+- 訂單詳情頁新增「使用信用卡付款」按鈕，自動帶出 AIO 表單
+
+---
+
 ## [1.0.0] — 2026-04-20
 
 ### 新增

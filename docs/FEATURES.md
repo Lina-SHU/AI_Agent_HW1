@@ -10,6 +10,74 @@
 | 訂單管理 | ✅ 完成 | 4 |
 | 後台商品管理 | ✅ 完成 | 4 |
 | 後台訂單管理 | ✅ 完成 | 2 |
+| 綠界金流 | ✅ 完成 | 3 |
+
+---
+
+## 綠界金流（ECPay AIO）
+
+### 行為描述
+
+整合綠界 AIO 金流（信用卡）。訂單處於 `pending` 狀態時，前端可呼叫 `POST /api/orders/:id/ecpay` 取得簽名後的表單參數，自動 POST 至綠界付款頁。付款完成後可透過 `POST /api/orders/:id/ecpay/verify` 主動查詢綠界付款結果並更新訂單狀態。
+
+**環境變數：**
+
+| 變數名稱 | 說明 |
+|----------|------|
+| `ECPAY_MERCHANT_ID` | 特店編號 |
+| `ECPAY_HASH_KEY` | HashKey |
+| `ECPAY_HASH_IV` | HashIV |
+| `ECPAY_ENV` | `production` 為正式環境，其他值使用測試環境 |
+| `BASE_URL` | 本站網址（用於組 ClientBackURL） |
+| `ECPAY_RETURN_URL` | 綠界付款結果通知網址（ReturnURL），預設 `{BASE_URL}/api/orders/ecpay/notify` |
+
+### POST /api/orders/:id/ecpay — 取得 AIO 付款參數
+
+**認證：** JWT 必填
+
+**成功回應 200：**
+```json
+{
+  "data": {
+    "actionUrl": "https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5",
+    "params": {
+      "MerchantID": "...",
+      "MerchantTradeNo": "...",
+      "CheckMacValue": "...",
+      "..."
+    }
+  },
+  "error": null,
+  "message": "成功"
+}
+```
+
+**錯誤情境：**
+
+| 情境 | 狀態碼 | error | message |
+|------|--------|-------|---------|
+| 訂單不存在或非本人 | 404 | NOT_FOUND | 訂單不存在 |
+| 訂單狀態非 pending | 400 | INVALID_STATUS | 訂單狀態不是 pending，無法付款 |
+| 環境變數未設定等錯誤 | 500 | ECPAY_ERROR | 錯誤訊息 |
+
+### POST /api/orders/:id/ecpay/verify — 查詢付款結果
+
+**認證：** JWT 必填
+
+呼叫綠界 `QueryTradeInfo/V5` API 查詢付款狀態。若 `TradeStatus = 1`（付款成功），自動將訂單狀態改為 `paid`。若訂單已非 `pending`，直接回傳目前狀態，不再呼叫綠界。
+
+**錯誤情境：**
+
+| 情境 | 狀態碼 | error | message |
+|------|--------|-------|---------|
+| 訂單不存在或非本人 | 404 | NOT_FOUND | 訂單不存在 |
+| 綠界 API 呼叫失敗 | 502 | ECPAY_QUERY_FAILED | 錯誤訊息 |
+
+### POST /api/orders/ecpay/notify — 綠界付款結果通知接收（ReturnURL）
+
+**認證：** 無（由綠界伺服器呼叫）
+
+本機開發時此端點無法被綠界呼叫，僅作預留。固定回傳 `1|OK` 避免綠界持續重試。
 
 ---
 
