@@ -41,10 +41,11 @@
 | `ADMIN_PASSWORD` | 可選 | `12345678` | 種子管理員密碼 |
 | `BASE_URL` | 可選 | `http://localhost:3001` | 伺服器對外網址（OpenAPI 文件用） |
 | `FRONTEND_URL` | 可選 | `http://localhost:3001` | CORS 允許來源 |
-| `ECPAY_MERCHANT_ID` | 可選（未啟用） | `3002607` | 綠界金流商店代號 |
-| `ECPAY_HASH_KEY` | 可選（未啟用） | — | 綠界金流 Hash Key |
-| `ECPAY_HASH_IV` | 可選（未啟用） | — | 綠界金流 Hash IV |
-| `ECPAY_ENV` | 可選（未啟用） | `staging` | 綠界環境（staging / production） |
+| `ECPAY_MERCHANT_ID` | 可選 | `3002607` | 綠界金流特店編號（測試環境預設為綠界提供的公用測試帳號） |
+| `ECPAY_HASH_KEY` | 可選 | 綠界測試值 | 綠界金流 Hash Key |
+| `ECPAY_HASH_IV` | 可選 | 綠界測試值 | 綠界金流 Hash IV |
+| `ECPAY_ENV` | 可選 | `staging` | `production` 使用正式環境，其他值使用測試環境 |
+| `ECPAY_RETURN_URL` | 可選 | `{BASE_URL}/api/orders/ecpay/notify` | 綠界付款結果 ReturnURL，本機開發無法被綠界回呼，可忽略 |
 
 > 測試環境會覆寫 `JWT_SECRET` 為固定測試密鑰，並使用記憶體資料庫。
 

@@ -18,14 +18,16 @@ project-root/
 │   │   ├── adminMiddleware.js # 檢查 req.user.role === 'admin'
 │   │   ├── sessionMiddleware.js # 從 X-Session-Id header 讀取，附加 req.sessionId
 │   │   └── errorHandler.js   # 全局錯誤捕捉，統一 500 格式
-│   └── routes/
-│       ├── authRoutes.js      # POST /register, POST /login, GET /profile
-│       ├── productRoutes.js   # GET /products, GET /products/:id（公開）
-│       ├── cartRoutes.js      # 購物車 CRUD（dualAuth：JWT 或 session）
-│       ├── orderRoutes.js     # 建立/查詢訂單、模擬付款（需登入）
-│       ├── adminProductRoutes.js # 後台商品 CRUD（需 admin）
-│       ├── adminOrderRoutes.js   # 後台訂單查詢（需 admin）
-│       └── pageRoutes.js      # SSR 頁面路由，渲染 EJS 模板
+│   ├── routes/
+│   │   ├── authRoutes.js      # POST /register, POST /login, GET /profile
+│   │   ├── productRoutes.js   # GET /products, GET /products/:id（公開）
+│   │   ├── cartRoutes.js      # 購物車 CRUD（dualAuth：JWT 或 session）
+│   │   ├── orderRoutes.js     # 建立/查詢訂單、模擬付款、綠界金流（需登入）
+│   │   ├── adminProductRoutes.js # 後台商品 CRUD（需 admin）
+│   │   ├── adminOrderRoutes.js   # 後台訂單查詢（需 admin）
+│   │   └── pageRoutes.js      # SSR 頁面路由，渲染 EJS 模板
+│   └── utils/
+│       └── ecpay.js           # 綠界金流：CheckMacValue 計算、AIO 參數組裝、QueryTradeInfo 查詢
 │
 ├── views/
 │   ├── layouts/
@@ -87,6 +89,7 @@ server.js
   │       │   ├── /api/auth      → authRoutes
   │       │   ├── /api/products  → productRoutes
   │       │   ├── /api/cart      → cartRoutes
+  │       │   ├── POST /api/orders/ecpay/notify → 綠界付款通知（固定回傳 1|OK，須掛在 orderRoutes 之前）
   │       │   ├── /api/orders    → orderRoutes
   │       │   ├── /api/admin/products → adminProductRoutes
   │       │   └── /api/admin/orders   → adminOrderRoutes
@@ -123,6 +126,9 @@ server.js
 | GET | /api/orders | orderRoutes.js | JWT | 我的訂單列表 |
 | GET | /api/orders/:id | orderRoutes.js | JWT | 訂單詳情 |
 | PATCH | /api/orders/:id/pay | orderRoutes.js | JWT | 模擬付款（success/fail） |
+| POST | /api/orders/:id/ecpay | orderRoutes.js | JWT | 取得綠界 AIO 付款表單參數 |
+| POST | /api/orders/:id/ecpay/verify | orderRoutes.js | JWT | 主動查詢綠界付款結果，成功則改為 paid |
+| POST | /api/orders/ecpay/notify | app.js | 無 | 綠界 ReturnURL 通知接收（固定回 1\|OK） |
 | GET | /api/admin/products | adminProductRoutes.js | JWT + admin | 後台商品列表 |
 | POST | /api/admin/products | adminProductRoutes.js | JWT + admin | 新增商品 |
 | PUT | /api/admin/products/:id | adminProductRoutes.js | JWT + admin | 更新商品 |
@@ -191,6 +197,8 @@ server.js
 | `CART_EMPTY` | 400 | 購物車為空，無法建立訂單 |
 | `STOCK_INSUFFICIENT` | 400 | 庫存不足 |
 | `INVALID_STATUS` | 400 | 訂單狀態不允許此操作 |
+| `ECPAY_ERROR` | 500 | 綠界 AIO 參數組裝失敗（通常為環境變數未設定） |
+| `ECPAY_QUERY_FAILED` | 502 | 呼叫綠界 QueryTradeInfo API 失敗 |
 
 ---
 
@@ -364,6 +372,37 @@ POST /api/cart { productId, quantity }
 
 ## 金流整合
 
-目前系統使用「模擬付款」機制（`PATCH /api/orders/:id/pay`），前端傳入 `action: "success"` 或 `action: "fail"` 直接更新訂單狀態，無需呼叫真實金流 API。
+系統同時支援兩種付款路徑：
 
-`.env` 中保留 ECPay 綠界金流的設定欄位（`ECPAY_MERCHANT_ID`、`ECPAY_HASH_KEY`、`ECPAY_HASH_IV`、`ECPAY_ENV`），供未來串接真實金流時使用，目前程式碼中未實際呼叫。
+### 1. 模擬付款（`PATCH /api/orders/:id/pay`）
+前端傳入 `action: "success"` 或 `action: "fail"` 直接更新訂單狀態，無需呼叫外部 API，適合開發與測試使用。
+
+### 2. 綠界 AIO 金流（`src/utils/ecpay.js`）
+透過綠界 AIO CheckOut V5 進行信用卡付款，完整流程如下：
+
+```
+前端呼叫 POST /api/orders/:id/ecpay
+  │
+  ├── 1. orderRoutes 驗證訂單屬於目前使用者且狀態為 pending
+  ├── 2. 呼叫 buildAioParams()：
+  │       ├── 組裝 AIO 必要欄位（MerchantTradeNo、TotalAmount、ItemName...）
+  │       ├── 排序參數、URL encode、計算 SHA256 CheckMacValue
+  │       └── 回傳 { actionUrl, params }
+  ├── 3. 前端以隱藏表單 POST 至 actionUrl（綠界付款頁）
+  │
+  └── 付款後：
+        ├── 綠界伺服器 POST /api/orders/ecpay/notify（ReturnURL）
+        │     └── 本機開發無法被綠界呼叫，固定回 1|OK
+        └── 前端呼叫 POST /api/orders/:id/ecpay/verify
+              ├── queryTradeInfo()：呼叫綠界 QueryTradeInfo/V5
+              └── TradeStatus = 1 → 更新訂單狀態為 paid
+```
+
+**CheckMacValue 計算規則（`ecpay.js`）：**
+1. 過濾掉 `CheckMacValue` 本身
+2. 按參數名稱字母順序排序
+3. 組成 `HashKey=xxx&k1=v1&...&HashIV=xxx`
+4. 進行 ECPay 規格的 URL Encode（小寫、特殊字元替換）
+5. SHA256 雜湊後轉大寫十六進位
+
+**`MerchantTradeNo` 生成規則：** 將訂單 UUID 去掉 `-` 後取前 20 碼（綠界限制最長 20 字元）。
